@@ -1,0 +1,54 @@
+name: Stone to Moss original branch recovery
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/stone-to-moss-source-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Index all available Stone to Moss branch histories
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          GIT_LFS_SKIP_SMUDGE=1 git clone --filter=blob:none --no-checkout https://github.com/JesseBrown1980/asolaria-stone-to-moss moss
+          git -C moss for-each-ref --format='%(objectname) %(refname)' refs/remotes > receipts/REFS.txt
+          git -C moss rev-list --objects --all > "$RUNNER_TEMP/objects"
+          printf 'MOSS|refs=%s|commits=%s|objects=%s|json=0\n' "$(wc -l < receipts/REFS.txt)" "$(git -C moss rev-list --all --count)" "$(wc -l < "$RUNNER_TEMP/objects")" | tee receipts/CENSUS.hbp
+          grep -Ei 'cm3ti|gt256|self.reduc|smelt|3174|key.writer|glyph|freeze.play|lightbank|gul[p]|catalog|mtp|hrm' "$RUNNER_TEMP/objects" > receipts/PATHS.txt || true
+          grep -Ei 'cm3ti_gt256|key.writer.*\.(rs|py)|self.reduc.*\.(rs|py)|smelt.*\.(rs|py)|glyph.*\.(rs|py)' receipts/PATHS.txt | head -100 || true
+          printf 'MOSS_MATCHES|paths=%s|json=0\n' "$(wc -l < receipts/PATHS.txt)" | tee -a receipts/CENSUS.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stone-moss-history-index
+          path: receipts/
+  original-proxima:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Replay original integrated seven-level experiment without modifying source
+        run: |
+          set -euo pipefail
+          GIT_LFS_SKIP_SMUDGE=1 git clone --filter=blob:none --no-checkout https://github.com/JesseBrown1980/asolaria-stone-to-moss moss
+          git -C moss fetch origin pull/124/head:refs/remotes/origin/pr124
+          git -C moss checkout --detach 5303c9b2
+          mkdir receipts
+          git -C moss rev-parse HEAD > receipts/REF.txt
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          cd moss/experiments/seat1/proxima-rust181
+          cargo +1.81.0 clippy --locked --offline --all-targets -- -D warnings -D clippy::float_arithmetic
+          cargo +1.81.0 test --locked --offline
+          cargo +1.81.0 run --locked --offline --release -- "$GITHUB_WORKSPACE/receipts/out"
+          python3 independent_referee.py "$GITHUB_WORKSPACE/receipts/out" | tee "$GITHUB_WORKSPACE/receipts/REFEREE.txt"
+          echo 'MOSS_PROXIMA|original_proxy_stack=PASS|trained_model_integration=NOT_RUN|lossless_enwik9=NOT_RUN|json=0' > "$GITHUB_WORKSPACE/receipts/SCOPE.hbp"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stone-moss-original-proxima
+          path: receipts/
