@@ -1,0 +1,48 @@
+name: Original Path123 four-floor native bridge
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/omega-path123-bridge.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Verify original source before connecting components
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          git clone --depth 1 https://github.com/JesseBrown1980/asolaria-omega-omnibit-tournament omega
+          cd omega/reference
+          printf '%s\n' '47dcf2f9f617f46fd8181257123f878b1fbf6cf8d7ec41119d27ea523bc64b08  omega-floor-codec-v0/omega_floor_codec_v0.rs' '883ca7ec964e609933c3cb9ac71d1f9fb02ade9f314f7902d0c0547dd3da6e1b  omega-operator-catalog-v0/omega_operator_catalog.rs' 'd475f067529f2bb8d99d09c835afb7ab9669b0e1ea2c73c4064184c5589da333  omega-path123-v0/omega_path123.rs' '3784fc1730ee962e2733d36a2d7443056e8c4c2768d2b3336fc61b2eeceb3080  omega-hyper-codec-integration-v0/omega_hyper_codec_v0.rs' 'b2cb1a7e17eccf279021a22ca570a39bc18d2498f3babefb91343568121733bc  omega-floor-codec-contract-v0/INTEGRATED-OMEGA-FLOOR-CODEC-CONTRACT.hbp' | sha256sum -c -
+          cp "$GITHUB_WORKSPACE/generative-reference/omega_path123_bridge.rs" omega-hyper-codec-integration-v0/bridge.rs
+          diff -u omega-hyper-codec-integration-v0/omega_hyper_codec_v0.rs omega-hyper-codec-integration-v0/bridge.rs > ../../receipts/BRIDGE.diff || test "$?" = 1
+          sha256sum omega-hyper-codec-integration-v0/bridge.rs > ../../receipts/BRIDGE.sha256
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+      - name: Native component and integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd omega/reference/omega-hyper-codec-integration-v0
+          rustc +1.81.0 --edition=2021 -O --test bridge.rs -o "$RUNNER_TEMP/bridge-tests"
+          "$RUNNER_TEMP/bridge-tests" | tee ../../../receipts/TESTS.log
+          rustc +1.81.0 --edition=2021 -O bridge.rs -o "$RUNNER_TEMP/bridge"
+          strip "$RUNNER_TEMP/bridge"
+          echo 'BRIDGE_TEST|original_path123=unchanged|floors=64,256,1024,4096|native=rust1.81|full_enwik9=NOT_RUN|neural_forward=HOLD|json=0' | tee ../../../receipts/RESULT.hbp
+      - name: Strict Clippy gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd omega/reference/omega-hyper-codec-integration-v0
+          printf '[package]\nname="omega_bridge"\nversion="0.1.0"\nedition="2021"\nrust-version="1.81"\n[[bin]]\nname="omega_bridge"\npath="bridge.rs"\n' > Cargo.toml
+          cargo +1.81.0 clippy --offline --release --all-targets -- -D warnings 2>&1 | tee ../../../receipts/CLIPPY.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: omega-path123-bridge-receipts
+          path: receipts/
