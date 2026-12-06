@@ -1,0 +1,58 @@
+name: Original frozen key players on enwik9
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/original-frozen-key-play.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  play:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        bank: [herself, collective]
+    steps:
+      - name: Stage pinned original players and authenticate corpus and keys
+        run: |
+          set -euo pipefail
+          export GIT_LFS_SKIP_SMUDGE=1
+          git clone --filter=blob:none https://github.com/JesseBrown1980/With-Felipe-Miguel-Olimpio-da-Cruz-as-The-omega-and-Aether... aether
+          git -C aether checkout --detach b793c6a294d5d12776bc371932e9ee29021c3cae
+          mkdir receipts keys
+          src=aether/qr/colour-qr/vendor/universe-simulator/key
+          for f in prior3174.bin ASOLARIA-CONSTELLATION-KEY-3174.bin ASOLARIA-KERNEL-3174.bin ASOLARIA-HERSELF-KEY-3174.bin; do
+            cp "$src/$f" keys/
+            test "$(stat -c %s "keys/$f")" = 3174
+          done
+          (cd keys && printf '%s\n' '1be91cb748b2b364c1f9f4dca1e7a89bcd8840e5e179e494dc611452be6556fd  prior3174.bin' 'cce4f1e8ae407f108b5c122e764f0b4c3882ce059cf900a0cc1b2a0e7588c1ea  ASOLARIA-CONSTELLATION-KEY-3174.bin' 'f075f5c64d656ae3afa91c793ab2c74b5425e41de141d6b7dc5cf4605663b0ca  ASOLARIA-KERNEL-3174.bin' '925c818d4c84aa23d7cee5d13e1b142b90824724a4ed4a90f9ee019c59cc2d89  ASOLARIA-HERSELF-KEY-3174.bin' | sha256sum -c -)
+          if [ "${{ matrix.bank }}" = herself ]; then
+            cp keys/ASOLARIA-HERSELF-KEY-3174.bin bank.bin
+          else
+            cat keys/ASOLARIA-HERSELF-KEY-3174.bin keys/ASOLARIA-CONSTELLATION-KEY-3174.bin keys/ASOLARIA-KERNEL-3174.bin keys/prior3174.bin > bank.bin
+          fi
+          sha256sum bank.bin > receipts/BANK.sha256
+          curl -fL --retry 3 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          unzip -p enwik9.zip enwik9 > enwik9
+          rm enwik9.zip
+          test "$(stat -c %s enwik9)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc enwik9 | sha256sum -c -
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          manifest=aether/model/hrm-mtp/Cargo.toml
+          CARGO_TARGET_DIR="$PWD/build" cargo +1.81.0 clippy --manifest-path "$manifest" --locked --all-targets -- -D warnings -D clippy::float_arithmetic
+          CARGO_TARGET_DIR="$PWD/build" cargo +1.81.0 build --manifest-path "$manifest" --locked --release --example rime_windunwind
+      - name: Execute unmodified integer players offline with frozen keys
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups "$PWD/build/release/examples/rime_windunwind" "$PWD/bank.bin" "$PWD/enwik9" | tee receipts/PLAY.hbp
+          test "$(grep -c '^SECTOR|' receipts/PLAY.hbp)" = 27
+          test "$(grep -c '^SECTOR|.*|exact=1|' receipts/PLAY.hbp)" = 27
+          grep '^TOTAL|bytes=999999999|all_exact=1|' receipts/PLAY.hbp
+          printf 'SCOPE|bank=%s|bank_bytes=%s|player_bytes=%s|corpus_bytes=1000000000|geometry_bytes=999999999|tail_bytes_unprocessed=1|original_player_unchanged=1|predictive_cost_not_archive_bpc=1|source_available_for_measurement=1|legacy_sample_labels_not_applicable=1|gt256=HOLD|full_lossless_archive=NOT_EXECUTED|json=0\n' "${{ matrix.bank }}" "$(stat -c %s bank.bin)" "$(stat -c %s build/release/examples/rime_windunwind)" | tee receipts/SCOPE.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-player-${{ matrix.bank }}
+          path: receipts/
