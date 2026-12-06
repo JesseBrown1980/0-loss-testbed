@@ -1,0 +1,154 @@
+name: ACER source recovery and full enwik9 original playback
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/acer-source-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recovered-sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Recover ACER alphabet and nine checkpoint files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/JesseBrown1980/quants-from-ACER-explained-and-listed acer
+          mkdir receipts
+          git -C acer rev-parse HEAD | tee receipts/ACER-REF.txt
+          printf '%s  %s\n' d23028c8f62a5e90bebb6f563569ee4d60d5607b87d56fe987f282a96d1f3cc3 acer/alphabet-1024.json | sha256sum -c -
+          awk -F'|' '/^CHECKPOINT\|/{n="";h="";b="";for(i=2;i<=NF;i++){if($i~/^name=/)n=substr($i,6);if($i~/^sha256=/)h=substr($i,8);if($i~/^bytes=/)b=substr($i,7)}print h,b,n}' acer/data/checkpoints.hbp > receipts/WEIGHTS.tsv
+          test "$(wc -l < receipts/WEIGHTS.tsv)" = 9
+          while read -r hash bytes name; do
+            test "$(stat -c %s "acer/models/$name")" = "$bytes"
+            printf '%s  %s\n' "$hash" "acer/models/$name" | sha256sum -c -
+            printf 'CHECKPOINT_ACCEPT|name=%s|bytes=%s|sha256=%s|inference=NOT_EXECUTED|json=0\n' "$name" "$bytes" "$hash"
+          done < receipts/WEIGHTS.tsv | tee receipts/CHECKPOINTS.hbp
+          awk '{s+=$2;if(!seen[$1]++) {u+=$2;n++}} END{printf "CENSUS|checkpoint_files=9|unique=%d|total_bytes=%d|unique_bytes=%d|json=0\n",n,s,u}' receipts/WEIGHTS.tsv | tee receipts/CENSUS.hbp
+          sha256sum acer/planes/gnn-reverse-gain.mjs acer/gnn-quant.mjs acer/asolaria-score.mjs | tee receipts/GNN-SOURCE.sha256
+          echo 'NEURAL|native_forward=HOLD|legacy_source_recovered=1|private_mask_config_not_available=1|json=0' | tee receipts/NEURAL.hbp
+      - name: Recover original four-floor and Path123 Rust sources without rewriting them
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/JesseBrown1980/asolaria-omega-omnibit-tournament omega
+          git -C omega rev-parse HEAD | tee receipts/OMEGA-REF.txt
+          cd omega/reference
+          printf '%s\n' '47dcf2f9f617f46fd8181257123f878b1fbf6cf8d7ec41119d27ea523bc64b08  omega-floor-codec-v0/omega_floor_codec_v0.rs' '883ca7ec964e609933c3cb9ac71d1f9fb02ade9f314f7902d0c0547dd3da6e1b  omega-operator-catalog-v0/omega_operator_catalog.rs' 'd475f067529f2bb8d99d09c835afb7ab9669b0e1ea2c73c4064184c5589da333  omega-path123-v0/omega_path123.rs' '3784fc1730ee962e2733d36a2d7443056e8c4c2768d2b3336fc61b2eeceb3080  omega-hyper-codec-integration-v0/omega_hyper_codec_v0.rs' 'b2cb1a7e17eccf279021a22ca570a39bc18d2498f3babefb91343568121733bc  omega-floor-codec-contract-v0/INTEGRATED-OMEGA-FLOOR-CODEC-CONTRACT.hbp' | sha256sum -c -
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          for file in omega-floor-codec-v0/omega_floor_codec_v0.rs omega-operator-catalog-v0/omega_operator_catalog.rs omega-path123-v0/omega_path123.rs omega-hyper-codec-integration-v0/omega_hyper_codec_v0.rs; do
+            name="$(basename "$file" .rs)"
+            rustc +1.81.0 --edition=2021 -O --test "$file" -o "$RUNNER_TEMP/$name-test"
+            "$RUNNER_TEMP/$name-test" | tee "../../receipts/$name.log"
+          done
+          echo 'OMEGA_COMPONENTS|original_source_pins=PASS|four_floor_raw_and_p3=TESTED|combined_path123=HOLD|native_trained_gnn=HOLD|json=0' | tee ../../receipts/OMEGA.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acer-original-component-receipts
+          path: receipts/
+  freeze-wiki:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Acquire authentic enwik9 and original integer codex machinery
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://raw.githubusercontent.com/JesseBrown1980/Quant-Anything-0-loss-Clean/d58cb9e0fb0181b96c010a55aa4b60a441bacbf3
+          full=https://raw.githubusercontent.com/JesseBrown1980/Quant-anything-0-loss/main
+          mkdir -p work/native/src root receipts
+          curl -fLsS --retry 4 https://mattmahoney.net/dc/enwik9.zip -o work/enwik9.zip
+          unzip -p work/enwik9.zip enwik9 > work/enwik9
+          rm work/enwik9.zip
+          test "$(stat -c %s work/enwik9)" = 1000000000
+          printf '%s\n' '159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc  work/enwik9' | sha256sum -c -
+          curl -fLsS --retry 3 "$base/rust/src/main.rs" -o work/native/src/main.rs
+          curl -fLsS --retry 3 "$base/rust/Cargo.toml" -o work/native/Cargo.toml
+          curl -fLsS --retry 3 "$base/master-key/masterkey.xz" -o root/masterkey.xz
+          curl -fLsS --retry 3 "$full/codexes/enwik9.redrill.qr" -o root/enwik9.qr
+          for p in ASOLARIA-KERNEL-3174.bin ASOLARIA-CONSTELLATION-KEY-3174.bin; do
+            curl -fLsS --retry 3 "$base/kernel-and-key/$p" -o "root/$p"
+          done
+          (cd root && printf '%s\n' '567d937b8942aaaf5fc95a752ddf1ecc40a51031867834dfc4515467b7702f77  masterkey.xz' '90f404408a761542ed33369039a23d08915bf7e47d70ef8954e6d52c646f0f71  enwik9.qr' '202ff2f06af54788958a03f60245593f89a88b0a3a4fc76435ad8468f151dc98  ASOLARIA-KERNEL-3174.bin' 'cce4f1e8ae407f108b5c122e764f0b4c3882ce059cf900a0cc1b2a0e7588c1ea  ASOLARIA-CONSTELLATION-KEY-3174.bin' | sha256sum -c -)
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cargo +1.81.0 clippy --release --offline --manifest-path work/native/Cargo.toml -- -D warnings
+          cargo +1.81.0 build --release --offline --manifest-path work/native/Cargo.toml
+          cp work/native/target/release/asolaria_codex root/play
+          strip root/play
+          cp "$(command -v xz)" root/xz
+          lib=$(ldd root/xz | awk '/liblzma.so/{print $3;exit}')
+          test -n "$lib"
+          cp -L "$lib" root/liblzma.so.5
+      - name: Run original drill and room pack on full enwik9
+        shell: bash
+        run: |
+          set -euo pipefail
+          xz -dc root/masterkey.xz > work/key.raw
+          root/play drill work/enwik9 work/redrill.qr | tee receipts/DRILL.hbp
+          if cmp -s work/redrill.qr root/enwik9.qr; then
+            echo 'HISTORICAL_CODEX|match=1|json=0'
+          else
+            echo 'HISTORICAL_CODEX|match=0|scope=historical_encoder_provenance_open|json=0'
+            sha256sum work/redrill.qr root/enwik9.qr
+          fi | tee receipts/CODEX-PROVENANCE.hbp
+          mv root/enwik9.qr work/historical.qr
+          cp work/redrill.qr root/enwik9.qr
+          root/play pack work/key.raw 2 work/enwik9 root/rooms.bin work/stubs.bin | tee receipts/PACK.hbp
+          # Stubs are verification artifacts, not required by the original unpack routine.
+          rooms=$(stat -c %s root/rooms.bin)
+          paid=$(find root -maxdepth 1 -type f -printf '%s\n' | awk '{s+=$1}END{printf "%.0f",s}')
+          printf 'PAID|source_bytes=1000000000|room_bytes=%s|paid_all_root_bytes=%s|bpc_num=%s|bpc_den=1000000000|stub_bytes_excluded_not_read=%s|json=0\n' "$rooms" "$paid" "$((8*paid))" "$(stat -c %s work/stubs.bin)" | tee receipts/SIZE.hbp
+          (cd root && sha256sum *) > receipts/SHA256SUMS
+          rm work/enwik9 work/key.raw
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-original-enwik9-play-root
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-original-enwik9-freeze-receipts
+          path: receipts/
+  play-wiki:
+    needs: freeze-wiki
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: acer-original-enwik9-play-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: acer-original-enwik9-freeze-receipts
+          path: receipts
+      - name: Original playback in fresh offline environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd root && sha256sum -c ../receipts/SHA256SUMS)
+          chmod 700 root/play root/xz
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups bash -euc '
+            export LD_LIBRARY_PATH="$PWD/root"
+            mkdir keys-only
+            cp root/play root/enwik9.qr root/masterkey.xz root/ASOLARIA-* keys-only/
+            (
+              cd keys-only
+              : > empty-store.hbp
+              ./play resolve enwik9.qr empty-store.hbp | tee resolve.hbp
+              grep -F "result=NOT_IN_STORE" resolve.hbp
+            )
+            echo "KEY_ONLY|status=HOLD|original_resolve=NOT_IN_STORE|standalone_inverse_not_present_in_original_cli|json=0"
+            root/xz -dc root/masterkey.xz > key.raw
+            root/play unpack key.raw 2 root/rooms.bin restored
+            test "$(stat -c %s restored)" = 1000000000
+            printf "%s  restored\n" 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc | sha256sum -c -
+            echo "ORIGINAL_PLAY_ACCEPT|source_bytes=1000000000|sha256=159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc|network_isolated=1|no_source_store=1|room_payload_required=1|json=0"
+          ' | tee ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acer-original-enwik9-play-acceptance
+          path: ACCEPT.hbp
