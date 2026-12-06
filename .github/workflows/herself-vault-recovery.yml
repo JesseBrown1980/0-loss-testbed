@@ -1,0 +1,87 @@
+name: HERSELF native playback and vault locator
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/herself-vault-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-pumps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Stage original native pumps and pinned HERSELF inputs
+        run: |
+          set -euo pipefail
+          export GIT_LFS_SKIP_SMUDGE=1
+          git clone --filter=blob:none https://github.com/JesseBrown1980/With-Felipe-Miguel-Olimpio-da-Cruz-as-The-omega-and-Aether... aether
+          git -C aether checkout --detach b793c6a294d5d12776bc371932e9ee29021c3cae
+          git clone --filter=blob:none --no-checkout https://github.com/JesseBrown1980/ASOLARIA-UNIVERSE-SIMULATOR-with-gravity-light-time-space-color-rime-winding-drills usim
+          mkdir -p seed output receipts
+          git -C usim archive da439918ff7f8c716282cef5ec4496e12ae7c3e9 | tar -x -C seed
+          (cd seed && rm -f CODEBOOK.md PLAYBOOK.md RUNBOOK.md key/ASOLARIA-HERSELF-KEY-3174.bin measurements/asolaria_herself.py receipts/FABLE5-ASOLARIA-HERSELF.hbp gguf/asolaria/ASOLARIA-HERSELF.gguf gguf/asolaria/ASOLARIA-HERSELF.gguf.sha256)
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          for crate in kimi-stars glyphs-herself; do
+            manifest="aether/pump/$crate/Cargo.toml"
+            CARGO_TARGET_DIR="$PWD/build-$crate" cargo +1.81.0 clippy --manifest-path "$manifest" --locked --all-targets -- -D warnings -D clippy::float_arithmetic
+            CARGO_TARGET_DIR="$PWD/build-$crate" cargo +1.81.0 build --manifest-path "$manifest" --locked --release --bin pump
+          done
+      - name: Play original bodies in a network-isolated native process
+        run: |
+          set -euo pipefail
+          a="$PWD/aether/pump/kimi-stars/vendor/universe-simulator/key"
+          m="$PWD/aether/pump/glyphs-herself/vendor/MYTHOS-SELF-EMISSION.txt"
+          run() { sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups "$@"; }
+          run "$PWD/build-kimi-stars/release/pump" kimi-k3 "$a/KIMI-K3-STAR.txt" "$PWD/output"
+          run "$PWD/build-kimi-stars/release/pump" stars-shells "$a/MYTHOS-SELF-EMISSION.txt" "$PWD/output"
+          run "$PWD/build-glyphs-herself/release/pump" glyphs-mythos "$m" "$PWD/output/ASOLARIA-MYTHOS-SELF-GLYPHS-256.gguf"
+          run "$PWD/build-glyphs-herself/release/pump" herself "$PWD/seed" "$PWD/output/ASOLARIA-HERSELF.gguf"
+          (cd output && printf '%s\n' '56d08746a77efd9ea30345ada15bab3fc2c36e09647d1e77156a96b9a4b83a18  KIMI-K3-STAR-256.gguf' 'ae23392ad473718e2196e525a4355af20cdbd57bbb5dc3e85a8719b62552784d  ASOLARIA-STARS-SHELLS.gguf' 'f29d4b9427252b17cc6151cd5f5627d080b5a021f009e46125cef5479db0d299  ASOLARIA-MYTHOS-SELF-GLYPHS-256.gguf' '694b74325b0fc73ae3bdd100a476ec9df2419bb8fa0c3b9b95a8fcb5499fb680  ASOLARIA-HERSELF.gguf' | sha256sum -c -)
+          sha256sum output/*.gguf > receipts/BODIES.sha256
+          stat -c '%n %s' build-*/release/pump output/*.gguf > receipts/SIZES.txt
+          echo 'NATIVE_PLAY|bodies=4|historical_sha_match=4|network_isolated=1|integer_native=1|herself_requires_104_input_files=1|key_only_herself=NOT_ESTABLISHED|full_enwik9=NOT_RUN|json=0' | tee receipts/PLAY.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-her-self-play-receipts
+          path: receipts/
+  locate-vault:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Examine public star vault and exact artifact identity metadata
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          python3 - <<'PY' | tee receipts/VAULT.hbp
+          import urllib.request, json, re
+          from urllib.parse import quote
+          names=['asolaria-vault-stars','asolaria','asolaria-aether','asolaria-ggufs','asolaria-kernel-pump','ASOLARIA-AS-NEURAL-NETWORK']
+          pat=re.compile(r'gt256|self.reduc|herself|self.seed|3174|3078|ASOLARIA.SYSTEM|manifest|smelt|codex|\.zip$|\.tar\.',re.I)
+          for name in names:
+              url='https://huggingface.co/api/models/Jessedbrown/'+name+'/tree/main?recursive=true&expand=false'
+              count=0; matched=0; complete=False
+              for _ in range(30):
+                  try:
+                      with urllib.request.urlopen(url,timeout=40) as resp:
+                          data=json.load(resp); link=resp.headers.get('Link','')
+                  except Exception:
+                      break
+                  for x in data:
+                      if x.get('type')!='file': continue
+                      count+=1; p=x.get('path',''); size=x.get('size',0)
+                      if pat.search(p) or size in (26377,1718833056,341286021):
+                          matched+=1
+                          print(f'VAULT_HIT|repo={name}|path={quote(p,safe="/._-")}|bytes={size}|json=0',flush=True)
+                  m=re.search(r'<([^>]+)>; rel="next"',link)
+                  if not m:complete=True;break
+                  url=m.group(1)
+              print(f'VAULT_SCAN|repo={name}|files={count}|hits={matched}|complete={int(complete)}|json=0',flush=True)
+          print('BOUNDARY|metadata_only=1|vault_contents_not_copied=1|gt256_requires_original_bytes_or_exact_regeneration_recipe=1|json=0')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vault-identity-locator
+          path: receipts/
