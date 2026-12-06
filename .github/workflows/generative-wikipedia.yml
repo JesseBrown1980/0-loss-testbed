@@ -1,0 +1,134 @@
+name: Original glyph functions to Wikipedia residual test
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/generative-wikipedia.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  freeze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Authenticate source and recover original function bank
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://raw.githubusercontent.com/JesseBrown1980/Quant-Anything-0-loss-Clean/d58cb9e0fb0181b96c010a55aa4b60a441bacbf3
+          mkdir -p work/src work/original root receipts
+          curl -fLsS --retry 3 "$base/rust/src/main.rs" -o work/src/main.rs
+          curl -fLsS --retry 3 "$base/master-key/masterkey.xz" -o work/masterkey.xz
+          curl -fLsS --retry 3 "$base/example/enwik10-first-rooms/enwik10-first-14000.rooms" -o work/source.rooms
+          printf '%s\n' '567d937b8942aaaf5fc95a752ddf1ecc40a51031867834dfc4515467b7702f77  work/masterkey.xz' | sha256sum -c -
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          rustc +1.81.0 --edition=2021 -O work/src/main.rs -o work/codex
+          xz -dc work/masterkey.xz > work/master.raw
+          work/codex unpack work/master.raw 2 work/source.rooms work/authenticated.bin
+          test "$(stat -c %s work/authenticated.bin)" = 95823079
+          printf '%s\n' '65775c95ba220e9cc45bf6f2e80ce2ab738a78e1bb89ed9dbfa29f8a5980835b  work/authenticated.bin' | sha256sum -c -
+          head -c 10000000 work/authenticated.bin > work/wiki.bin
+          sha256sum work/wiki.bin | cut -d' ' -f1 > root/source.sha256
+          (cd generative-reference && printf '%s\n' 'ae18555e1a5074e55ef8cd928d5c838fc0639ec26be82fb2af6940821f90283d  pump_glyphs_mythos.py' 'd6e2153402a32eb9c4d2210e4513a906a1506b8f8e7a2d9a501cd83bcb9073ff  MYTHOS-SELF-EMISSION.txt' | sha256sum -c -)
+          python3 -m venv work/venv
+          work/venv/bin/pip install numpy==1.26.4
+          mkdir -p 'work/original/D:/asolaria-absorb/kernel-pump'
+          cp generative-reference/MYTHOS-SELF-EMISSION.txt 'work/original/D:/asolaria-absorb/kernel-pump/'
+          cp generative-reference/pump_glyphs_mythos.py work/original/
+          (
+            cd work/original
+            ../venv/bin/python - <<'PY'
+          import itertools,pathlib,hashlib
+          p=pathlib.Path('pump_glyphs_mythos.py')
+          src=p.read_text().split('# ---------------------------------------------------------------- geometry')[0]
+          ns={}
+          exec(compile(src,str(p),'exec'),ns)
+          words=[''.join(w) for w in itertools.product('PRGD',repeat=4)]
+          bank=b''.join(ns['glyph_lut'](c,w).tobytes() for w in words for c in range(3))
+          assert len(bank)==256*768
+          pathlib.Path('../bank.bin').write_bytes(bank)
+          print('ORIGINAL_GLYPH_BANK|glyphs=256|bytes='+str(len(bank))+'|sha256='+hashlib.sha256(bank).hexdigest()+'|json=0')
+          PY
+          ) | tee receipts/BANK.hbp
+      - name: Freeze model and encode full prefix with residuals
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work/native/src
+          cp generative-reference/wiki_predict.rs work/native/src/main.rs
+          printf '[package]\nname="wiki_predict"\nversion="0.1.0"\nedition="2021"\nrust-version="1.81"\n' > work/native/Cargo.toml
+          cargo +1.81.0 clippy --manifest-path work/native/Cargo.toml --release --offline -- -D warnings
+          cargo +1.81.0 build --manifest-path work/native/Cargo.toml --release --offline
+          cp work/native/target/release/wiki_predict root/play
+          strip root/play
+          cp "$(command -v xz)" root/xz
+          lib=$(ldd root/xz | awk '/liblzma.so/{print $3;exit}')
+          test -n "$lib"
+          cp -L "$lib" root/liblzma.so.5
+          for mode in glyph identity; do
+            root/play freeze work/bank.bin work/wiki.bin "$mode" work/frozen work/residual | tee "receipts/$mode.hbp"
+            root/play play work/frozen work/residual work/back
+            cmp work/back work/wiki.bin
+            xz -9e -c work/frozen > "root/$mode.model.xz"
+            xz -9e -c work/residual > "root/$mode.residual.xz"
+          done
+          xz -9e -c work/wiki.bin > root/raw.xz
+          common=$(( $(stat -c %s root/xz) + $(stat -c %s root/liblzma.so.5) + $(stat -c %s root/source.sha256) ))
+          player=$(stat -c %s root/play)
+          for mode in glyph identity; do
+            model=$(stat -c %s "root/$mode.model.xz")
+            residual=$(stat -c %s "root/$mode.residual.xz")
+            paid=$((common+player+model+residual))
+            printf 'SIZE|mode=%s|source_bytes=10000000|frozen_bytes=%s|residual_bytes=%s|player_bytes=%s|runtime_and_manifest_bytes=%s|paid_bytes=%s|bpc_num=%s|bpc_den=10000000|json=0\n' "$mode" "$model" "$residual" "$player" "$common" "$paid" "$((8*paid))"
+          done | tee receipts/SIZES.hbp
+          raw=$(stat -c %s root/raw.xz)
+          printf 'SIZE|mode=raw_xz|source_bytes=10000000|residual_bytes=%s|runtime_and_manifest_bytes=%s|paid_bytes=%s|bpc_num=%s|bpc_den=10000000|json=0\n' "$raw" "$common" "$((raw+common))" "$((8*(raw+common)))" | tee -a receipts/SIZES.hbp
+          (cd root && sha256sum *) > receipts/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wikipedia-generative-root
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wikipedia-generative-freeze-receipts
+          path: receipts/
+  play:
+    needs: freeze
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wikipedia-generative-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: wikipedia-generative-freeze-receipts
+          path: receipts
+      - name: Independent offline playback without original source or training bank
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd root && sha256sum -c ../receipts/SHA256SUMS)
+          chmod 700 root/play root/xz
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups bash -euc '
+            export LD_LIBRARY_PATH="$PWD/root"
+            for mode in glyph identity; do
+              root/xz -dc "root/$mode.model.xz" > frozen
+              root/xz -dc "root/$mode.residual.xz" > residual
+              root/play play frozen residual back
+              test "$(stat -c %s back)" = 10000000
+              test "$(sha256sum back | cut -d" " -f1)" = "$(cat root/source.sha256)"
+              printf "ACCEPT|mode=%s|source_sha256=%s|no_source=1|no_training_bank=1|network_isolated=1|exact=1|json=0\n" "$mode" "$(cat root/source.sha256)"
+              rm frozen residual back
+            done
+            root/xz -dc root/raw.xz > back
+            test "$(sha256sum back | cut -d" " -f1)" = "$(cat root/source.sha256)"
+            printf "ACCEPT|mode=raw_xz|exact=1|json=0\n"
+          ' | tee ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wikipedia-generative-acceptance
+          path: ACCEPT.hbp
