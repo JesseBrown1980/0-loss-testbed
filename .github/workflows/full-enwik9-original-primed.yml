@@ -1,0 +1,179 @@
+name: Full enwik9 original primed codec control
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/full-enwik9-original-primed.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Prepare authenticated original codec and frozen key bank
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package receipts
+          base='https://raw.githubusercontent.com/JesseBrown1980/With-Felipe-Miguel-Olimpio-da-Cruz-as-The-omega-and-Aether.../b793c6a294d5d12776bc371932e9ee29021c3cae'
+          curl -fsSL --retry 3 "$base/pump/cm3ti/rust/variants/v14_primed.rs" -o package/v14_primed.rs
+          printf '%s  %s\n' d9d5e82ba5abb2e2ac71ab8f291cddb39666cbc483e2e0ac0653345839b36281 package/v14_primed.rs | sha256sum -c -
+          mkdir keys
+          for f in prior3174.bin ASOLARIA-CONSTELLATION-KEY-3174.bin ASOLARIA-KERNEL-3174.bin ASOLARIA-HERSELF-KEY-3174.bin; do
+            curl -fsSL --retry 3 "$base/qr/colour-qr/vendor/universe-simulator/key/$f" -o "keys/$f"
+            test "$(stat -c %s "keys/$f")" = 3174
+          done
+          (cd keys && printf '%s\n' '1be91cb748b2b364c1f9f4dca1e7a89bcd8840e5e179e494dc611452be6556fd  prior3174.bin' 'cce4f1e8ae407f108b5c122e764f0b4c3882ce059cf900a0cc1b2a0e7588c1ea  ASOLARIA-CONSTELLATION-KEY-3174.bin' 'f075f5c64d656ae3afa91c793ab2c74b5425e41de141d6b7dc5cf4605663b0ca  ASOLARIA-KERNEL-3174.bin' '925c818d4c84aa23d7cee5d13e1b142b90824724a4ed4a90f9ee019c59cc2d89  ASOLARIA-HERSELF-KEY-3174.bin' | sha256sum -c -)
+          cat keys/ASOLARIA-HERSELF-KEY-3174.bin keys/ASOLARIA-CONSTELLATION-KEY-3174.bin keys/ASOLARIA-KERNEL-3174.bin keys/prior3174.bin > package/bank.bin
+          # Retain the authenticated original source as-is. Replace only its benchmark
+          # main (which uses float timing and compress/decompress in one process).
+          # The separate pack/play commands call the original integer algorithms.
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('package/v14_primed.rs').read_text()
+          assert s.count('fn main() {')==1
+          body=s.split('fn main() {')[0]
+          assert body.count('use std::time::Instant;')==1
+          body=body.replace('use std::time::Instant;\n','')
+          assert 'f32' not in body and 'f64' not in body
+          wrapper=r'''
+          fn main() {
+              let a: Vec<String> = std::env::args().collect();
+              assert_eq!(a.len(),6,"pack|play input output prior n");
+              let n:usize=a[5].parse().expect("length");
+              assert_eq!(n,50_000_000);
+              let prior=fs::read(&a[4]).expect("prior");
+              assert_eq!(prior.len(),12696);
+              let input=fs::read(&a[2]).expect("input");
+              let out=match a[1].as_str() {
+                  "pack" => { assert_eq!(input.len(),n); compress(&input,10,&prior) },
+                  "play" => decompress(&input,n,10,&prior),
+                  _ => panic!("mode"),
+              };
+              fs::write(&a[3],&out).expect("output");
+              println!("ORIGINAL_PRIMED|mode={}|input={}|output={}|sha256={}|json=0",a[1],input.len(),out.len(),sha256(&out));
+          }
+          '''
+          Path('package/driver.rs').write_text('#![forbid(unsafe_code)]\n'+body+wrapper)
+          PY
+          mkdir -p build/src
+          cp package/driver.rs build/src/main.rs
+          printf '[package]\nname="original-primed-control"\nversion="0.1.0"\nedition="2021"\nrust-version="1.81"\n' > build/Cargo.toml
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cargo +1.81.0 generate-lockfile --manifest-path build/Cargo.toml --offline
+          cargo +1.81.0 clippy --manifest-path build/Cargo.toml --locked --offline --all-targets -- -D warnings -D clippy::float_arithmetic -A clippy::unnecessary_cast -A clippy::suspicious_else_formatting -A clippy::manual_clamp -A clippy::needless_range_loop -A clippy::identity_op -A unused_variables
+          cargo +1.81.0 build --manifest-path build/Cargo.toml --locked --offline --release
+          cp build/target/release/original-primed-control package/player
+          strip package/player
+          (cd package && sha256sum v14_primed.rs driver.rs bank.bin player > SHA256SUMS)
+          stat -c '%n %s' package/* > receipts/STARTUP.txt
+          curl -fL --retry 3 https://mattmahoney.net/dc/enwik9.zip -o enwik9.zip
+          unzip -p enwik9.zip enwik9 > enwik9
+          test "$(stat -c %s enwik9)" = 1000000000
+          printf '%s  %s\n' 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc enwik9 | sha256sum -c -
+          mkdir shards
+          split -b 50000000 -d -a 2 enwik9 shards/part-
+          (cd shards && sha256sum part-* > ../receipts/PARTS.sha256)
+          echo 'SCOPE|codec=original_v14_primed|gt256=NOT_RECOVERED|wrapper_only=1|sections=20|neural_codec_integration=NOT_EXECUTED|json=0' > receipts/SCOPE.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: primed-package
+          path: package/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: primed-input-shards
+          path: shards/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: primed-stage-receipts
+          path: receipts/
+  roundtrip:
+    needs: stage
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: ['00','01','02','03','04','05','06','07','08','09','10','11','12','13','14','15','16','17','18','19']
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: primed-package
+          path: package
+      - uses: actions/download-artifact@v4
+        with:
+          name: primed-stage-receipts
+          path: source-receipts
+      - uses: actions/download-artifact@v4
+        with:
+          name: primed-input-shards
+          path: shards
+      - name: Freeze and restore with separate isolated processes
+        shell: bash
+        env:
+          PART: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          (cd package && sha256sum -c SHA256SUMS)
+          chmod +x package/player
+          expected="$(awk -v p="part-$PART" '$2==p {print $1}' source-receipts/PARTS.sha256)"
+          test "${#expected}" = 64
+          printf '%s  %s\n' "$expected" "shards/part-$PART" | sha256sum -c -
+          run() { sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups "$PWD/package/player" "$@"; }
+          run pack "shards/part-$PART" payload.bin package/bank.bin 50000000 | tee receipts/FREEZE.hbp
+          # No raw corpus remains in this job at playback.
+          rm -rf shards
+          run play payload.bin restored.bin package/bank.bin 50000000 | tee receipts/PLAY.hbp
+          printf '%s  %s\n' "$expected" restored.bin | sha256sum -c -
+          printf 'PART|part=%s|raw=50000000|payload=%s|restored_sha256=%s|exact=1|json=0\n' "$PART" "$(stat -c %s payload.bin)" "$expected" > receipts/PART.hbp
+          mv restored.bin "receipts/part-$PART"
+          rm payload.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: primed-restored-${{ matrix.shard }}
+          path: receipts/
+          compression-level: 0
+  fan-in:
+    needs: [stage,roundtrip]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: primed-package
+          path: package
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: primed-restored-*
+          path: restored
+      - name: Verify whole corpus hash and charge startup
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          python3 - <<'PY' | tee receipts/TOTAL.hbp
+          from pathlib import Path
+          import hashlib
+          h=hashlib.sha256(); payload=0; raw=0
+          for i in range(20):
+              p=Path(f'restored/primed-restored-{i:02d}')
+              row=dict(x.split('=',1) for x in (p/'PART.hbp').read_text().strip().split('|')[1:])
+              assert row['part']==f'{i:02d}' and row['exact']=='1'
+              b=(p/f'part-{i:02d}').read_bytes()
+              assert len(b)==50000000 and hashlib.sha256(b).hexdigest()==row['restored_sha256']
+              h.update(b);raw+=len(b);payload+=int(row['payload'])
+          assert raw==1000000000 and h.hexdigest()=='159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc'
+          key=Path('package/bank.bin').stat().st_size
+          player=Path('package/player').stat().st_size
+          # Fixed 20 sections, known length and ordering, charge a u64 length for each.
+          header=20*8+32
+          total=payload+key+player+header
+          print(f'CONTROL_TOTAL|raw={raw}|payload={payload}|key={key}|player={player}|header={header}|charged={total}|bpc_numerator={total*8}|bpc_denominator={raw}|whole_sha256={h.hexdigest()}|sections=20|gt256=HOLD|integrated_system=NOT_EXECUTED|runtime_platform_excluded=1|json=0')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: primed-full-control-receipt
+          path: receipts/
