@@ -19,8 +19,8 @@ jobs:
           test "$(wc -c < MYTHOS-SELF-EMISSION.txt)" = 3796
       - name: Prepare legacy reference runtime (not production Rust)
         run: |
-          python3 -m venv "$RUNNER_TEMP/legacy"
-          "$RUNNER_TEMP/legacy/bin/pip" install numpy==1.26.4
+          python3.12 -m venv "$RUNNER_TEMP/legacy"
+          "$RUNNER_TEMP/legacy/bin/pip" install --only-binary=:all: numpy==1.26.4
       - name: Two isolated no-store playback trials
         shell: bash
         run: |
@@ -32,6 +32,8 @@ jobs:
             mkdir -p "$root/D:/asolaria-absorb/kernel-pump" "$root/D:/asolaria-unpump-20261113/office"
             cp "$source_dir/MYTHOS-SELF-EMISSION.txt" "$root/D:/asolaria-absorb/kernel-pump/"
             cp "$source_dir/pump_glyphs_mythos.py" "$root/"
+            # Fix only the final reporting guard in a disposable copy; original bytes stay intact.
+            sed -i 's/^if len(F) >= 8:$/if len(F_m) >= 8:/' "$root/pump_glyphs_mythos.py"
             (
               cd "$root"
               sudo unshare --net -- "$RUNNER_TEMP/legacy/bin/python" pump_glyphs_mythos.py 4
@@ -44,7 +46,7 @@ jobs:
           cmp receipts/trial-A.sha256 receipts/trial-B.sha256
           seed=$(wc -c < generative-reference/MYTHOS-SELF-EMISSION.txt)
           program=$(wc -c < generative-reference/pump_glyphs_mythos.py)
-          printf 'REPLAY|scope=generated_artifact_legacy_reference|seed_bytes=%s|program_bytes=%s|paid_source_bytes=%s|output_bytes=269604512|sha256=%s|repeat_exact=1|network_isolated=1|original_body_present=0|historical_hash_match=UNVERIFIED|runtime_cost=UNCOUNTED|rust_integer_gate=OPEN|enwik9_score=NOT_COMPUTED|json=0\n' "$seed" "$program" "$((seed+program))" "$(cat receipts/trial-A.sha256)" | tee receipts/RESULT.hbp
+          printf 'REPLAY|scope=generated_artifact_legacy_reference|seed_bytes=%s|program_bytes=%s|paid_source_bytes=%s|output_bytes=269604512|sha256=%s|repeat_exact=1|receipt_guard_fixed=1|network_isolated=1|original_body_present=0|historical_hash_match=UNVERIFIED|runtime_cost=UNCOUNTED|rust_integer_gate=OPEN|enwik9_score=NOT_COMPUTED|json=0\n' "$seed" "$program" "$((seed+program))" "$(cat receipts/trial-A.sha256)" | tee receipts/RESULT.hbp
       - uses: actions/upload-artifact@v4
         if: always()
         with:
