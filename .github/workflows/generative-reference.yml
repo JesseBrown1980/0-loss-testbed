@@ -1,0 +1,53 @@
+name: Original generative Freeze-and-Play reference
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/generative-reference.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Authenticate original published seed and program
+        run: |
+          cd generative-reference
+          printf '%s\n' 'ae18555e1a5074e55ef8cd928d5c838fc0639ec26be82fb2af6940821f90283d  pump_glyphs_mythos.py' 'd6e2153402a32eb9c4d2210e4513a906a1506b8f8e7a2d9a501cd83bcb9073ff  MYTHOS-SELF-EMISSION.txt' | sha256sum -c -
+          test "$(wc -c < MYTHOS-SELF-EMISSION.txt)" = 3796
+      - name: Prepare legacy reference runtime (not production Rust)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/legacy"
+          "$RUNNER_TEMP/legacy/bin/pip" install numpy==1.26.4
+      - name: Two isolated no-store playback trials
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p receipts
+          source_dir="$GITHUB_WORKSPACE/generative-reference"
+          for trial in A B; do
+            root="$RUNNER_TEMP/play-$trial"
+            mkdir -p "$root/D:/asolaria-absorb/kernel-pump" "$root/D:/asolaria-unpump-20261113/office"
+            cp "$source_dir/MYTHOS-SELF-EMISSION.txt" "$root/D:/asolaria-absorb/kernel-pump/"
+            cp "$source_dir/pump_glyphs_mythos.py" "$root/"
+            (
+              cd "$root"
+              sudo unshare --net -- "$RUNNER_TEMP/legacy/bin/python" pump_glyphs_mythos.py 4
+            ) > "receipts/trial-$trial.log"
+            body="$root/D:/asolaria-unpump-20261113/work/ASOLARIA-MYTHOS-SELF-GLYPHS-256.gguf"
+            test "$(stat -c %s "$body")" = 269604512
+            sha256sum "$body" | cut -d' ' -f1 > "receipts/trial-$trial.sha256"
+            rm -f "$body"
+          done
+          cmp receipts/trial-A.sha256 receipts/trial-B.sha256
+          seed=$(wc -c < generative-reference/MYTHOS-SELF-EMISSION.txt)
+          program=$(wc -c < generative-reference/pump_glyphs_mythos.py)
+          printf 'REPLAY|scope=generated_artifact_legacy_reference|seed_bytes=%s|program_bytes=%s|paid_source_bytes=%s|output_bytes=269604512|sha256=%s|repeat_exact=1|network_isolated=1|original_body_present=0|historical_hash_match=UNVERIFIED|runtime_cost=UNCOUNTED|rust_integer_gate=OPEN|enwik9_score=NOT_COMPUTED|json=0\n' "$seed" "$program" "$((seed+program))" "$(cat receipts/trial-A.sha256)" | tee receipts/RESULT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: generative-reference-receipts
+          path: receipts/
+          if-no-files-found: warn
