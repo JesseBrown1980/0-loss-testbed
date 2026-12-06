@@ -1,0 +1,87 @@
+name: Stone Moss trained neural observation bridge
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/moss-trained-observation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Stage historical smelting receipts and original native observation player
+        run: |
+          set -euo pipefail
+          mkdir -p receipts inputs
+          GIT_LFS_SKIP_SMUDGE=1 git clone --filter=blob:none https://github.com/JesseBrown1980/With-Felipe-Miguel-Olimpio-da-Cruz-as-The-omega-and-Aether... aether
+          git -C aether checkout --detach b793c6a294d5d12776bc371932e9ee29021c3cae
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/JesseBrown1980/asolaria-stone-to-moss/b798bebc3c35a5f9cfbd7e21517eedecb72979f4/stones/stone-min-02.hbp -o "$RUNNER_TEMP/stone.hbp"
+          printf '%s  %s\n' 7accf89c0f5ee632c179ede6dd55ba7a17a3a73df41c6b30378a5cc9b2f043ba "$RUNNER_TEMP/stone.hbp" | sha256sum -c -
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          CARGO_TARGET_DIR="$PWD/build" cargo +1.81.0 clippy --manifest-path aether/cli/Cargo.toml --locked --all-targets -- -D warnings -D clippy::float_arithmetic
+          CARGO_TARGET_DIR="$PWD/build" cargo +1.81.0 build --manifest-path aether/cli/Cargo.toml --locked --release
+      - name: Adapt recorded seed-germination edges without supplying model scores
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/stone.hbp" <<'PY'
+          import sys,hashlib,re
+          from pathlib import Path
+          rows=[]
+          for line in Path(sys.argv[1]).read_text().splitlines():
+              if not line.startswith('GREW|'): continue
+              d=dict(x.split('=',1) for x in line.split('|')[1:] if '=' in x)
+              assert d['planted_by']!=d['grown_by']
+              assert int(d['grown_minute'])>int(d['planted_minute'])
+              assert d['overwritten']=='0'
+              assert re.fullmatch('[0-9a-f]{64}',d['star_sha256'])
+              for k in ('planted_by','grown_by'):
+                  assert re.fullmatch('[A-Za-z0-9:_-]+',d[k])
+              rows.append(d)
+          assert len(rows)>=729
+          template=Path('aether/cli/examples/observe-envelope.hbp').read_text()
+          for n in (27,81,729):
+              # Experimental event schema adapter only. No inference that a GNN trained
+              # on security graph events is calibrated for seed germination.
+              sample=rows[:n]
+              lines=[f'EVENT|actor={d["planted_by"]}|actor_type=agent|target={d["grown_by"]}|target_type=agent' for d in sample]
+              text='\n'.join(lines)+'\n'
+              Path(f'inputs/events-{n}.hbp').write_text(text)
+              a,b=sample[0]['planted_by'],sample[0]['grown_by']
+              identity=hashlib.sha256(text.encode()).hexdigest()
+              repl={'actor':a,'target':b,'pid':'BH.VERDICT.'+identity[:24].upper(),'payload':'seed-germination-observation-'+identity}
+              env='\n'.join(k+'='+repl[k] if (k:=l.split('=',1)[0]) in repl else l for l in template.splitlines())+'\n'
+              Path(f'inputs/envelope-{n}.hbp').write_text(env)
+              print(f'BRIDGE_INPUT|rows={n}|unique_seeds={len({d["seed"] for d in sample})}|unique_edges={len({(d["planted_by"],d["grown_by"]) for d in sample})}|event_sha256={identity}|risk_default=0|source=historical_receipt|policy=fixture|json=0')
+          PY
+      - name: Run trained models and independent native watcher offline
+        run: |
+          set -euo pipefail
+          run() { sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups "$PWD/build/release/asolaria" "$@"; }
+          for n in 27 81 729; do
+            set +e
+            run observe --events "inputs/events-$n.hbp" "inputs/envelope-$n.hbp" --rows "receipts/observed-$n.hbp" > "receipts/gate-$n.hbp"
+            rc=$?
+            set -e
+            case "$rc" in 0|3|4) ;; *) exit "$rc";; esac
+            test "$(wc -l < "receipts/observed-$n.hbp")" = 5
+            test "$(grep -c 'provenance=real' "receipts/observed-$n.hbp")" = 4
+            run watch --events "inputs/events-$n.hbp" --rows "receipts/observed-$n.hbp" "inputs/envelope-$n.hbp" | tee "receipts/watch-$n.hbp"
+            grep -F 'WATCH|verdict=PROCEED|rows=5|' "receipts/watch-$n.hbp"
+            cp "receipts/observed-$n.hbp" "$RUNNER_TEMP/tampered.hbp"
+            sed -i '1s/provenance=real/provenance=absent/' "$RUNNER_TEMP/tampered.hbp"
+            set +e
+            run watch --events "inputs/events-$n.hbp" --rows "$RUNNER_TEMP/tampered.hbp" "inputs/envelope-$n.hbp" > "receipts/negative-$n.hbp"
+            bad=$?
+            set -e
+            test "$bad" = 3
+            grep -F 'WATCH|verdict=HOLD|' "receipts/negative-$n.hbp"
+            cat "receipts/gate-$n.hbp"
+          done
+          echo 'BRIDGE|historical_smelting_event_slices=3|trained_model_readings=12|watcher_pass=3|tamper_held=3|source_model_unchanged=1|new_adapter=1|calibrated_for_compression=0|payload_deleted=0|json=0' | tee receipts/STATUS.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: moss-trained-observation-receipts
+          path: receipts/
