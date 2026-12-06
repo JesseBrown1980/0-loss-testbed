@@ -1,0 +1,58 @@
+name: Authenticate system star vault and locate original decoder
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/system-vault-target-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vault:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Fetch and authenticate original system vault
+        run: |
+          set -euo pipefail
+          mkdir -p receipts
+          curl -fL --retry 3 'https://huggingface.co/Jessedbrown/asolaria-vault-stars/resolve/main/ASOLARIA-SYSTEM-2026-08-08.gguf' -o "$RUNNER_TEMP/system.gguf"
+          test "$(stat -c %s "$RUNNER_TEMP/system.gguf")" = 1718833056
+          printf '%s  %s\n' 334355949cc3ef2a23a2fada3f7c9fde5e02a4aaf2baf93c26067fc5589f443d "$RUNNER_TEMP/system.gguf" | sha256sum -c -
+          echo 'VAULT|bytes=1718833056|historical_sha_match=1|json=0' > receipts/VAULT.hbp
+      - name: Inspect only target manifest entries and verify original star offsets
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/system.gguf" <<'PY' | tee receipts/TARGETS.hbp
+          import sys,mmap,re,hashlib
+          from pathlib import PurePosixPath
+          target=re.compile(r'cm3ti_gt256\.rs|(?:constellation|kernel|herself)[-_].*(?:3174|key.writer)|greedy.set.cover|emit.self.seed.binary|self.reduction|star.smelter|smelt.*\.rs|asolaria_herself\.py|prior3174\.bin',re.I)
+          with open(sys.argv[1],'rb') as f,mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as b:
+              assert b[:4]==b'GGUF'
+              # Match complete HBP manifest rows, not arbitrary source text.
+              pat=re.compile(rb'GGUFFILE\|path=([^|\r\n]{1,4096})\|bytes=([0-9]+)\|off=([0-9]+)\|sha256=([a-f0-9]{64})\|json=0')
+              n=0; hits=0; ok=0; fail=0; exact=0; unique=set()
+              for m in pat.finditer(b):
+                  rawpath,size,off,sha=m.groups()
+                  size,off=int(size),int(off)
+                  n+=1
+                  base=PurePosixPath(rawpath.decode('utf-8','replace').replace('\\','/')).name
+                  if not (target.search(base) or (size==26377 and base.endswith('.rs'))):continue
+                  hits+=1
+                  if (base,size,sha) in unique: continue
+                  unique.add((base,size,sha))
+                  start=2592+off
+                  match=start+size<=len(b) and hashlib.sha256(b[start:start+size]).hexdigest().encode()==sha
+                  ok+=int(match);fail+=int(not match)
+                  exact+=int(match and size==26377 and base.lower()=='cm3ti_gt256.rs')
+                  # Emit only basename and authentication data, never original file contents or private paths.
+                  safe=re.sub(r'[^A-Za-z0-9._-]','_',base)
+                  print(f'TARGET|name={safe}|bytes={size}|sha256={sha.decode()}|verified={int(match)}|json=0')
+              print(f'VAULT_CENSUS|manifest_rows={n}|historical_expected=872272|target_rows={hits}|unique_verified={ok}|unique_failed={fail}|gt256_exact_name_and_size={exact}|json=0')
+              assert n==872272, 'manifest scope differs: do not claim complete search'
+              assert fail==0,'target hash mismatch: investigate data base'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: system-vault-target-receipts
+          path: receipts/
