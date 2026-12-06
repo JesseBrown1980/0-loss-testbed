@@ -1,0 +1,117 @@
+name: Rainbonty source identity recovery
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/rainbonty-source-identity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: refreshed-camera-receipts
+          run-id: 47659327138
+          github-token: ${{ github.token }}
+          path: camera
+      - name: Bind refreshed camera and inspect public Git and HF object inventories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          grep -F 'repositories=288|folders=7904|leaves=23712|' camera/receipts/CURRENT.hbp | head -1 > receipts/CAMERA.hbp
+          python3 - <<'PY' | tee receipts/SEARCH.hbp
+          import json, subprocess, concurrent.futures, urllib.request, urllib.parse, re, hashlib
+          from pathlib import Path
+          owner='JesseBrown1980'
+          target=re.compile(r'cm3ti[_-]?gt256|greedy[_-]?set[_-]?cover|key[_-]?writers?|honest[_-]?compressor|whole[_-]?monty|rainbonty|pump[_-]?glyphs|asolaria[_-]?herself|prior3174|play[_-]?the[_-]?key',re.I)
+          writer=re.compile(r'(key|pump|constellation|herself|glyph|rime|fischer|mtp|gt256|compressor)',re.I)
+          def gh(*args):
+              return json.loads(subprocess.check_output(['gh',*args],timeout=90))
+          repos=gh('repo','list',owner,'--limit','512','--visibility','public','--json','name,nameWithOwner,isPrivate,defaultBranchRef')
+          assert len(repos)<=512 and all(not x['isPrivate'] and x['nameWithOwner'].lower().startswith(owner.lower()+'/') for x in repos)
+          print(f'CENSUS|current_public_repositories={len(repos)}|camera_capture=288|json=0',flush=True)
+          def scan(repo):
+              name=repo['nameWithOwner']; b=repo['defaultBranchRef']
+              if not b: return (name,'UNBORN',[],0,[])
+              try:
+                  d=gh('api',f'repos/{name}/git/trees/{urllib.parse.quote(b["name"],safe="")}?recursive=1')
+                  files=[x for x in d['tree'] if x['type']=='blob']
+                  hits=[x for x in files if target.search(x['path']) or (x.get('size')==26377 and x['path'].endswith('.rs'))]
+                  # Limit actual source reads to likely writer candidates, not raw corpora or user data.
+                  candidates=[x for x in files if x.get('size',0)<=250000 and x['path'].endswith(('.rs','.py','.mjs','.js','.sh','.ps1')) and (target.search(x['path']) or (writer.search(x['path'].split('/')[-1]) and re.search(r'kernel|key|quant|compress|glyph',x['path'],re.I))) ]
+                  return (name,'TRUNCATED' if d.get('truncated') else 'OK',hits,len(files),candidates)
+              except Exception: return (name,'HOLD',[],0,[])
+          candidates=[]; files=0; counts={}; exact=[]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+              for name,status,hits,n,cs in ex.map(scan,repos):
+                  counts[status]=counts.get(status,0)+1; files+=n
+                  print(f'TREE|repo={name}|status={status}|blobs={n}|hits={len(hits)}|json=0',flush=True)
+                  for x in hits:
+                      print(f'HIT|repo={name}|path={urllib.parse.quote(x["path"],safe="/._-")}|bytes={x.get("size",0)}|git_blob={x["sha"]}|json=0',flush=True)
+                      if x.get('size')==26377 and x['path'].endswith('.rs'): exact.append((name,x))
+                  for x in cs: candidates.append((name,x))
+          print(f'GITHUB_SEARCH|blobs={files}|trees_ok={counts.get("OK",0)}|unborn={counts.get("UNBORN",0)}|held={counts.get("HOLD",0)}|truncated={counts.get("TRUNCATED",0)}|exact_size_rs={len(exact)}|json=0',flush=True)
+          # Candidate source text only; no source content is emitted.
+          terms=[b'greedy_set_cover_on_heldout_order2',b'ASOLARIA-CONSTELLATION-KEY-3174-V1',b'ASOLARIA-KERNEL-STREAMED-K3-V1',b'ASOLARIA-KERNEL-FED-V1',b'RB_PRIOR']
+          selected=sorted(candidates,key=lambda t:(not bool(target.search(t[1]['path'])), t[0],t[1]['path']))[:450]
+          def inspect(item):
+              name,x=item
+              try:
+                  import base64
+                  d=gh('api',f'repos/{name}/git/blobs/{x["sha"]}')
+                  raw=base64.b64decode(d['content'])
+                  assert hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\x00'+raw).hexdigest()==x['sha']
+                  matched=[t.decode() for t in terms if t in raw]
+                  if matched:
+                      print(f'SOURCE_MATCH|repo={name}|path={urllib.parse.quote(x["path"],safe="/._-")}|bytes={len(raw)}|sha256={hashlib.sha256(raw).hexdigest()}|terms={",".join(matched)}|json=0',flush=True)
+                  return 1
+              except Exception: return 0
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex: read_ok=sum(ex.map(inspect,selected))
+          print(f'SOURCE_SEARCH|candidates={len(candidates)}|selected={len(selected)}|verified_reads={read_ok}|unread={len(candidates)-read_ok}|json=0',flush=True)
+          def get(url):
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Asolaria-public-inventory'}),timeout=30) as resp:
+                  return json.load(resp),resp.headers.get('Link','')
+          hf=[]
+          for kind in ('models','datasets','spaces'):
+              url=f'https://huggingface.co/api/{kind}?author=Jessedbrown&limit=100'
+              for _ in range(5):
+                  try: data,link=get(url)
+                  except Exception:
+                      print(f'HF_LIST|kind={kind}|status=HOLD|json=0',flush=True);break
+                  hf.extend((kind,x['id']) for x in data if x['id'].lower().startswith('jessedbrown/'))
+                  m=re.search(r'<([^>]+)>; rel="next"',link)
+                  if not m:break
+                  url=m.group(1)
+          hf=sorted(set(hf))
+          selected_hf=[(kind,name) for kind,name in hf if re.search(r'asolaria|rainbon|omega|quant|acer|kernel|aether|glyph|compress|liris',name,re.I)][:100]
+          def inspect_hf(item):
+              kind,name=item; url=f'https://huggingface.co/api/{kind}/{name}/tree/main?recursive=true&expand=false'
+              n=0
+              try:
+                  for _ in range(5):
+                      data,link=get(url)
+                      for x in data:
+                          p=x.get('path',''); n+=1
+                          if target.search(p) or (x.get('size')==26377 and p.endswith('.rs')):
+                              print(f'HF_HIT|repo={name}|kind={kind}|path={urllib.parse.quote(p,safe="/._-")}|bytes={x.get("size",0)}|json=0',flush=True)
+                      m=re.search(r'<([^>]+)>; rel="next"',link)
+                      if not m: return 1
+                      url=m.group(1)
+              except Exception: pass
+              print(f'HF_TREE|repo={name}|kind={kind}|status=HOLD_OR_BOUNDED|rows={n}|json=0',flush=True);return 0
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex: hf_ok=sum(ex.map(inspect_hf,selected_hf))
+          print(f'HF_SEARCH|listed={len(hf)}|selected={len(selected_hf)}|trees_complete={hf_ok}|json=0',flush=True)
+          print('RECOVERY|exact_gt256=REVIEW_CANDIDATES|key_writers=REVIEW_CANDIDATES|full_integrated_enwik9=HOLD_UNTIL_SOURCE_AND_PLAYBACK_VERIFIED|json=0')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rainbonty-source-identity-receipts
+          path: receipts/
