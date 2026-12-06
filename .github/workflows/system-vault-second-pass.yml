@@ -1,0 +1,137 @@
+name: Original vault second-pass recovery
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/system-vault-second-pass.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  key-identities:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Authenticate all four original 3174-byte keys
+        run: |
+          set -euo pipefail
+          mkdir keys receipts
+          base='https://raw.githubusercontent.com/JesseBrown1980/With-Felipe-Miguel-Olimpio-da-Cruz-as-The-omega-and-Aether.../b793c6a294d5d12776bc371932e9ee29021c3cae/qr/colour-qr/vendor/universe-simulator/key'
+          for f in prior3174.bin ASOLARIA-CONSTELLATION-KEY-3174.bin ASOLARIA-KERNEL-3174.bin ASOLARIA-HERSELF-KEY-3174.bin; do
+            curl -fsSL --retry 2 "$base/$f" -o "keys/$f"
+            test "$(stat -c %s "keys/$f")" = 3174
+          done
+          (cd keys && printf '%s\n' '1be91cb748b2b364c1f9f4dca1e7a89bcd8840e5e179e494dc611452be6556fd  prior3174.bin' 'cce4f1e8ae407f108b5c122e764f0b4c3882ce059cf900a0cc1b2a0e7588c1ea  ASOLARIA-CONSTELLATION-KEY-3174.bin' 'f075f5c64d656ae3afa91c793ab2c74b5425e41de141d6b7dc5cf4605663b0ca  ASOLARIA-KERNEL-3174.bin' '925c818d4c84aa23d7cee5d13e1b142b90824724a4ed4a90f9ee019c59cc2d89  ASOLARIA-HERSELF-KEY-3174.bin' | sha256sum -c -) | tee receipts/KEYS.hbp
+          echo 'KEYS|verified=4|bytes_each=3174|standalone_source_inverse=NOT_ESTABLISHED|json=0' | tee -a receipts/KEYS.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-original-key-receipts
+          path: receipts/
+  vault-archives:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Authenticate vault and search embedded source and archive entries
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          curl -fL --retry 3 'https://huggingface.co/Jessedbrown/asolaria-vault-stars/resolve/main/ASOLARIA-SYSTEM-2026-08-08.gguf' -o "$RUNNER_TEMP/system.gguf"
+          printf '%s  %s\n' 334355949cc3ef2a23a2fada3f7c9fde5e02a4aaf2baf93c26067fc5589f443d "$RUNNER_TEMP/system.gguf" | sha256sum -c -
+          python3 - "$RUNNER_TEMP/system.gguf" <<'PY' | tee receipts/SECOND-PASS.hbp
+          import sys,mmap,re,hashlib,io,zipfile,tarfile
+          from pathlib import PurePosixPath
+          limit=128*1024*1024
+          budget=512*1024*1024
+          target=re.compile(r'cm3ti_gt256\.rs|key.writer|greedy.set.cover|self.reduction.*\.(rs|py)|smelt.*\.rs',re.I)
+          terms=(b'greedy_set_cover_on_heldout_order2',b'RB_PRIOR',b'fn warm(',b'ASOLARIA-CONSTELLATION-KEY-3174-V1',b'ASOLARIA-KERNEL-STREAMED-K3-V1')
+          n=0; source_count=0; archive_count=0; archive_read=0; archive_held=0; entries=0; candidates=0; exact=0; seen=set()
+          def digest(data): return hashlib.sha256(data).hexdigest()
+          def examine(name,data,kind):
+              global candidates,exact
+              base=PurePosixPath(name.replace('\\','/')).name
+              matches=[t.decode() for t in terms if t in data]
+              # A reference alone is not source recovery.
+              is_gt=len(data)==26377 and b'RB_PRIOR' in data and b'fn main' in data and b'warm(' in data
+              is_writer=bool(re.search(r'\.(py|rs|js|mjs|sh)$',base,re.I)) and any(t in data for t in (terms[0],terms[3],terms[4]))
+              if not (target.search(base) or is_gt or is_writer): return
+              candidates+=1; exact+=int(is_gt)
+              safe=re.sub(r'[^A-Za-z0-9._-]','_',base)
+              print(f'CANDIDATE|kind={kind}|name={safe}|bytes={len(data)}|sha256={digest(data)}|gt256_shape={int(is_gt)}|signature_count={len(matches)}|json=0')
+          with open(sys.argv[1],'rb') as f,mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as b:
+              pattern=re.compile(rb'GGUFFILE\|path=([^|\r\n]{1,4096})\|bytes=([0-9]+)\|off=([0-9]+)\|sha256=([a-f0-9]{64})\|json=0')
+              for m in pattern.finditer(b):
+                  p,s,o,h=m.groups(); n+=1
+                  size,off=int(s),int(o); start=2592+off
+                  name=p.decode('utf-8','replace')
+                  if h in seen: continue
+                  seen.add(h)
+                  if start+size>len(b): continue
+                  prefix=b[start:start+4]
+                  if size==26377 or (size<=262144 and re.search(r'\.(rs|py|js|mjs|sh|txt|md|hbp)$',name,re.I)):
+                      source_count+=1
+                      data=b[start:start+size]
+                      # Check only when the candidate actually matches.
+                      if size==26377 or target.search(name) or any(t in data for t in terms):
+                          if digest(data).encode()!=h: raise ValueError('source artifact hash mismatch')
+                          examine(name,data,'direct')
+                  if not (prefix.startswith(b'PK\x03\x04') or prefix.startswith(b'\x1f\x8b') or re.search(r'\.tar$',name,re.I)): continue
+                  archive_count+=1
+                  if size>limit or size>budget:
+                      archive_held+=1;continue
+                  data=b[start:start+size]
+                  if digest(data).encode()!=h:raise ValueError('archive artifact hash mismatch')
+                  budget-=size; archive_read+=1
+                  try:
+                      if prefix.startswith(b'PK\x03\x04'):
+                          with zipfile.ZipFile(io.BytesIO(data)) as z:
+                              for ent in z.infolist():
+                                  entries+=1
+                                  if entries>500000:raise ValueError('entry limit')
+                                  if ent.file_size<=262144 and (ent.file_size==26377 or re.search(r'\.(rs|py|js|mjs|sh)$',ent.filename,re.I)):
+                                      if ent.file_size>budget:archive_held+=1;break
+                                      budget-=ent.file_size
+                                      examine(ent.filename,z.read(ent),'zip')
+                      else:
+                          # Do not decompress arbitrary gzip data; only actual tar archives.
+                          if not re.search(r'\.(tar|tar\.gz|tgz)$',name,re.I):
+                              archive_held+=1;continue
+                          with tarfile.open(fileobj=io.BytesIO(data),mode='r|*') as tar:
+                              for ent in tar:
+                                  entries+=1
+                                  if entries>500000 or ent.size>budget:archive_held+=1;break
+                                  budget-=ent.size
+                                  if ent.isfile() and ent.size<=262144 and (ent.size==26377 or re.search(r'\.(rs|py|js|mjs|sh)$',ent.name,re.I)):
+                                      examine(ent.name,tar.extractfile(ent).read(),'tar')
+                  except (zipfile.BadZipFile,tarfile.TarError,OSError,RuntimeError,NotImplementedError,ValueError):
+                      archive_held+=1
+              assert n==872272
+              print(f'SECOND_PASS|manifest_rows={n}|unique_objects={len(seen)}|source_candidates_screened={source_count}|archives_seen={archive_count}|archives_opened={archive_read}|archive_holds={archive_held}|archive_entries_seen={entries}|candidates={candidates}|gt256_shape_matches={exact}|budget_remaining={budget}|private_source_exported=0|json=0')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vault-second-pass-receipts
+          path: receipts/
+  git-history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Search historical objects across focused original repositories
+        run: |
+          set -euo pipefail
+          mkdir receipts
+          for repo in ASOLARIA-UNIVERSE-SIMULATOR-with-gravity-light-time-space-color-rime-winding-drills With-Felipe-Miguel-Olimpio-da-Cruz-as-The-omega-and-Aether... Quant-anything-0-loss Quant-Anything-0-loss-Clean Algorithms-of-Asolaria asolaria-omega-omnibit-tournament; do
+            dst="$RUNNER_TEMP/$repo"
+            if timeout 120 env GIT_LFS_SKIP_SMUDGE=1 git clone --filter=blob:none --no-checkout "https://github.com/JesseBrown1980/$repo" "$dst"; then
+              git -C "$dst" rev-list --objects --all | grep -Ei 'cm3ti_gt256|greedy.set.cover|key.writer|self.reduction|star.smelter|smelt.*\.rs' > "$RUNNER_TEMP/matches" || true
+              printf 'HISTORY|repo=%s|commits=%s|path_hits=%s|json=0\n' "$repo" "$(git -C "$dst" rev-list --count --all)" "$(wc -l < "$RUNNER_TEMP/matches")" | tee -a receipts/HISTORY.hbp
+              grep -Ei 'cm3ti_gt256\.rs|greedy.set.cover.*\.(py|rs)|key.writer.*\.(py|rs)' "$RUNNER_TEMP/matches" | head -100 >> receipts/HISTORY.hbp || true
+            else
+              printf 'HISTORY|repo=%s|status=HOLD|json=0\n' "$repo" | tee -a receipts/HISTORY.hbp
+            fi
+            rm -rf "$dst"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-history-recovery-receipts
+          path: receipts/
