@@ -19,8 +19,8 @@ jobs:
           test "$(wc -c < MYTHOS-SELF-EMISSION.txt)" = 3796
       - name: Prepare legacy reference runtime (not production Rust)
         run: |
-          python3.12 -m venv "$RUNNER_TEMP/legacy"
-          "$RUNNER_TEMP/legacy/bin/pip" install --only-binary=:all: numpy==1.26.4
+          python3 -m venv "$RUNNER_TEMP/legacy"
+          "$RUNNER_TEMP/legacy/bin/pip" install numpy==1.26.4
       - name: Two isolated no-store playback trials
         shell: bash
         run: |
