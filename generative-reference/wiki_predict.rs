@@ -2,7 +2,7 @@
 #![deny(clippy::float_arithmetic)]
 // Research adapter: original P/R/G/D LUTs are frozen externally; this is a new
 // causal predictive test, not a claim of the original trained GNN forward pass.
-use std::{collections::HashMap,env,fs};
+use std::{collections::{HashMap,HashSet},env,fs};
 const TRAIN:usize=131_072;
 const VALID:usize=131_072;
 const C:usize=64*64*64;
@@ -45,7 +45,7 @@ fn main(){
     match a[1].as_str(){
         "freeze"=>{
             let bank=fs::read(&a[2]).unwrap();
-            assert_eq!(bank.len(),256*768);
+            assert!(bank.len()==256*768 || bank.len()==4096*768);
             let b=fs::read(&a[3]).unwrap();
             assert!(b.len()>TRAIN+VALID);
             let valid=&b[TRAIN-3..TRAIN+VALID];
@@ -53,12 +53,17 @@ fn main(){
             let mut best_l=identity();
             let mut best_m=fit(&best_l,&b[..TRAIN]);
             let baseline=score(&best_l,&best_m,valid);
+            let mut seen=HashSet::new();
             for (i,g) in bank.chunks_exact(768).enumerate(){
                 let l:Lut=g.try_into().unwrap();
+                // Deduplicate only identical voxel-address functions.
+                let voxel_lut=l.map(|v|v>>2);
+                if !seen.insert(voxel_lut){continue;}
                 let m=fit(&l,&b[..TRAIN]);
                 let s=score(&l,&m,valid);
                 if s>best{best=s;best_id=i;best_l=l;best_m=m;}
             }
+            println!("GLYPH_CENSUS|composed={}|distinct_voxel_functions={}|json=0",bank.len()/768,seen.len());
             let mode=&a[4];
             if mode=="identity"{best_l=identity();best_m=fit(&best_l,&b[..TRAIN]);}
             else{assert_eq!(mode,"glyph");}
