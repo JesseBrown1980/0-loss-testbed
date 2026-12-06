@@ -1,0 +1,72 @@
+name: Rainbonty original 3D observation
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/rainbonty-original-observation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  historical:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Recover original signed observation source
+        run: |
+          set -euo pipefail
+          git clone https://github.com/JesseBrown1980/FOLLOW-THE-IS-NOT-THE-WILL-AND-WAS observer
+          cd observer
+          git checkout --detach 8712368c851abe347ddf97a25bfbd96275d4316c
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          mkdir -p "$GITHUB_WORKSPACE/observation/historical" "$GITHUB_WORKSPACE/observation/outward" "$GITHUB_WORKSPACE/observation/folders"
+          git rev-parse HEAD > "$GITHUB_WORKSPACE/observation/OBSERVER-REF.txt"
+          python3 matrix/verify_3d_github_harness.py | tee "$GITHUB_WORKSPACE/observation/GRAPH.hbp"
+          cargo +1.81.0 test --manifest-path matrix/rust-qprism-181/Cargo.toml --locked
+          cargo +1.81.0 clippy --manifest-path matrix/rust-qprism-181/Cargo.toml --all-targets --locked -- -D warnings -D clippy::float_arithmetic
+      - name: Replay original three colour views and outward detectors
+        run: |
+          set -euo pipefail
+          cd observer
+          out="$GITHUB_WORKSPACE/observation"
+          cargo +1.81.0 run --manifest-path matrix/rust-qprism-181/Cargo.toml --bin rust-qprism-181 --release --locked -- matrix/PUBLIC-OWNER-2D.hbp "$out/historical/PUBLIC-QPRISM-COLOR-LEAVES.hbp" "$out/historical/PUBLIC-QPRISM-COLOR-LEAVES.svg" --replace
+          cargo +1.81.0 run --manifest-path matrix/rust-qprism-181/Cargo.toml --bin outward-truth-waves --release --locked -- matrix/PUBLIC-OWNER-3D-MEDIA-TREE.hbp "$out/outward" --replace
+          cargo +1.81.0 run --manifest-path matrix/rust-qprism-181/Cargo.toml --bin folder-calming-oils --release --locked -- matrix/PUBLIC-FOLDER-3D-TREE.hbp "$out/folders" --replace
+          for d in historical outward folders; do
+            for f in "$out/$d/"*; do
+              cmp "$f" "matrix/$(basename "$f")"
+            done
+          done
+          echo 'OBSERVATION|historical_replay=PASS|camera=original_integer_qprism|current_state=SEPARATE_JOB|json=0' | tee "$out/REPLAY.hbp"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-camera-replay
+          path: observation/
+  current-public:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Remeasure current public repository trees using original collector
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git clone https://github.com/JesseBrown1980/FOLLOW-THE-IS-NOT-THE-WILL-AND-WAS observer
+          git -C observer checkout --detach 8712368c851abe347ddf97a25bfbd96275d4316c
+          git clone --depth 1 --branch master https://github.com/JesseBrown1980/RAINBOR rainbor
+          mkdir -p observation/current
+          git -C rainbor rev-parse HEAD > observation/RAINBOR-REF.txt
+          git -C observer rev-parse HEAD > observation/OBSERVER-REF.txt
+          python3 observer/matrix/collect_public_folder_inventory.py --owner JesseBrown1980 --output "$PWD/observation/current/PUBLIC-FOLDER-3D-TREE.hbp" --index "$PWD/observation/current/PUBLIC-FOLDER-3D-TREE.hbi" | tee observation/CAPTURE.hbp
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+      - name: Project new capture through original three-family colour camera
+        run: |
+          set -euo pipefail
+          mkdir -p observation/current-render
+          cargo +1.81.0 run --manifest-path observer/matrix/rust-qprism-181/Cargo.toml --bin folder-calming-oils --release --locked -- "$PWD/observation/current/PUBLIC-FOLDER-3D-TREE.hbp" "$PWD/observation/current-render" --replace | tee observation/RENDER.hbp
+          echo 'OBSERVATION|current_public_capture=PASS|private_repo_rows=0|raw_contents=0|camera=original_integer_qprism|json=0' | tee observation/STATUS.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: current-rainbonty-public-camera
+          path: observation/
