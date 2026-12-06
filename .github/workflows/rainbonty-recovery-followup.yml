@@ -1,0 +1,119 @@
+name: Recover original Mythos playback and expand observed camera capacity
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/rainbonty-recovery-followup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  camera:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: current-rainbonty-public-camera
+          run-id: 47658734067
+          github-token: ${{ github.token }}
+          path: capture
+      - name: Reuse sealed current capture and raise only the bounded capacity
+        run: |
+          set -euo pipefail
+          git clone https://github.com/JesseBrown1980/FOLLOW-THE-IS-NOT-THE-WILL-AND-WAS observer
+          git -C observer checkout --detach 8712368c851abe347ddf97a25bfbd96275d4316c
+          mkdir -p receipts old-output current-output
+          test "$(sha256sum capture/current/PUBLIC-FOLDER-3D-TREE.hbp | cut -d' ' -f1)" = 4fcf817f223a78239b49019b84b2254ad6f3ae7ae62ccca8ce9161dc3fd482a4
+          python3 - <<'PY'
+          from pathlib import Path
+          for path, old, new in [
+              ('folders.rs','const MAX_FOLDERS: usize = 7_600;','const MAX_FOLDERS: usize = 8_192;'),
+              ('folders.rs','capped at 8,000,000 bytes','capped at 9,000,000 bytes'),
+              ('lib.rs','const MAX_INPUT_BYTES: usize = 8_000_000;','const MAX_INPUT_BYTES: usize = 9_000_000;')]:
+              p=Path('observer/matrix/rust-qprism-181/src')/path
+              s=p.read_text()
+              assert s.count(old)==1
+              p.write_text(s.replace(old,new))
+          PY
+          git -C observer diff > receipts/BOUNDS.diff
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          manifest=observer/matrix/rust-qprism-181/Cargo.toml
+          cargo +1.81.0 test --manifest-path "$manifest" --locked
+          cargo +1.81.0 clippy --manifest-path "$manifest" --all-targets --locked -- -D warnings -D clippy::float_arithmetic
+          cargo +1.81.0 run --manifest-path "$manifest" --bin folder-calming-oils --release --locked -- "$PWD/observer/matrix/PUBLIC-FOLDER-3D-TREE.hbp" "$PWD/old-output" --replace
+          for f in old-output/*; do cmp "$f" "observer/matrix/$(basename "$f")"; done
+          cargo +1.81.0 run --manifest-path "$manifest" --bin folder-calming-oils --release --locked -- "$PWD/capture/current/PUBLIC-FOLDER-3D-TREE.hbp" "$PWD/current-output" --replace | tee receipts/CURRENT.hbp
+          grep -F 'repositories=288|folders=7904|leaves=23712|' receipts/CURRENT.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: refreshed-camera-receipts
+          path: |
+            receipts/
+            current-output/
+  mythos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Recover original published source and seed
+        run: |
+          set -euo pipefail
+          base=https://raw.githubusercontent.com/JesseBrown1980/ASOLARIA-UNIVERSE-SIMULATOR-with-gravity-light-time-space-color-rime-winding-drills/3f9f42dab6247c40b30921b253e3f73c9e942ca5
+          mkdir -p "D:/asolaria-absorb/kernel-pump" "D:/PID-Registration-Office/offices/FABLE5-8467a937cba309f7" receipts
+          curl -fLsS "$base/measurements/pump_glyphs_mythos.py" -o pump_glyphs_mythos.py
+          test "$(git hash-object pump_glyphs_mythos.py)" = a45ce32d2c03bac5125641b1f766bbb56c1a48aa
+          curl -fLsS "$base/key/MYTHOS-SELF-EMISSION.txt" -o "D:/asolaria-absorb/kernel-pump/MYTHOS-SELF-EMISSION.txt"
+          printf '%s  %s\n' d6e2153402a32eb9c4d2210e4513a906a1506b8f8e7a2d9a501cd83bcb9073ff "D:/asolaria-absorb/kernel-pump/MYTHOS-SELF-EMISSION.txt" | sha256sum -c -
+          python -m pip install numpy==2.5.4
+          python --version
+          python -c 'import numpy; print(numpy.__version__)'
+      - name: Reproduce historical full body offline, permit only documented footer failure
+        run: |
+          set -euo pipefail
+          body="D:/asolaria-absorb/kernel-pump/ASOLARIA-MYTHOS-SELF-GLYPHS-256.gguf"
+          test ! -e "$body"
+          py="$(command -v python)"
+          set +e
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups "$py" pump_glyphs_mythos.py 4 > receipts/MYTHOS.log 2>&1
+          rc=$?
+          set -e
+          tail -30 receipts/MYTHOS.log
+          if [ "$rc" != 0 ]; then
+            test "$rc" = 1
+            grep -F "NameError: name 'inner' is not defined" receipts/MYTHOS.log
+          fi
+          test "$(stat -c %s "$body")" = 269604512
+          printf '%s  %s\n' f29d4b9427252b17cc6151cd5f5627d080b5a021f009e46125cef5479db0d299 "$body" | sha256sum -c -
+          printf 'MYTHOS_BODY|historical_sha_match=1|bytes=269604512|seed_bytes=3796|original_source_unchanged=1|network_isolated=1|legacy_float=1|footer_exit=%s|runtime_not_charged=1|json=0\n' "$rc" | tee receipts/MYTHOS.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-mythos-body-receipts
+          path: receipts/
+  neural:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Verify existing Aether native trained models and observation gate
+        run: |
+          set -euo pipefail
+          GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/JesseBrown1980/With-Felipe-Miguel-Olimpio-da-Cruz-as-The-omega-and-Aether... aether
+          git -C aether checkout --detach b793c6a294d5d12776bc371932e9ee29021c3cae
+          mkdir receipts
+          git -C aether rev-parse HEAD > receipts/REF.txt
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          for crate in model/l0-edge model/l1-prototype model/l2-contrastive model/l4-gslgnn gate/observed; do
+            name="${crate##*/}"
+            cargo +1.81.0 test --manifest-path "aether/$crate/Cargo.toml" --locked --release | tee "receipts/$name-test.log"
+            cargo +1.81.0 clippy --manifest-path "aether/$crate/Cargo.toml" --locked --all-targets -- -D warnings -D clippy::float_arithmetic 2>&1 | tee "receipts/$name-clippy.log"
+          done
+          echo 'NEURAL|original_native_tests=PASS|compression_integration=NOT_EXECUTED|g3_live=HOLD|json=0' > receipts/NEURAL.hbp
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-aether-neural-receipts
+          path: receipts/
