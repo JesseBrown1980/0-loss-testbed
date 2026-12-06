@@ -1,0 +1,149 @@
+name: Full Wiki10 saved archive Crown cascade
+on:
+  push:
+    paths:
+      - '.github/workflows/full-archive-crown.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  admit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve the already verified full compressed Wiki10 system
+        run: |
+          set -euo pipefail
+          gh run download 47136036049 --repo JesseBrown1980/Quant-Anything-0-loss-Clean -n wiki10-stream-memory-package -D source
+          gh run download 47136036049 --repo JesseBrown1980/Quant-Anything-0-loss-Clean -n wiki10-stream-memory-acceptance -D accept
+          python3 full_archive_crown.py prepare
+          rm -rf source
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-crown-input
+          path: shards/
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-crown-input-manifest
+          path: SHARDS.json
+          retention-days: 90
+  quant:
+    needs: admit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        index: ['00','01','02','03','04','05','06','07','08','09','10','11','12','13','14','15','16','17','18','19']
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IDX: ${{ matrix.index }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Recover accepted Crown IV machinery and exact archive shard
+        run: |
+          set -euo pipefail
+          gh run download "${{ github.run_id }}" --repo "$GITHUB_REPOSITORY" -n full-crown-input -D inputs
+          mv "inputs/$IDX" shard
+          rm -rf inputs
+          gh run download 47603685967 --repo JesseBrown1980/Quant-Anything-0-loss-Clean -n cipc34-winner -D prior
+      - name: Four native Crown passes on previously compressed archive bytes
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" python3 -B full_archive_crown.py quant "$IDX"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-crown-${{ matrix.index }}
+          path: result/
+          compression-level: 0
+          retention-days: 30
+  package:
+    needs: quant
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: full-crown-[0-9][0-9]
+          path: results
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-crown-input-manifest
+      - name: Assemble one paid successor startup with shared Crown IV charged once
+        run: |
+          set -euo pipefail
+          gh run download 47603685967 --repo JesseBrown1980/Quant-Anything-0-loss-Clean -n cipc34-winner -D prior
+          python3 -B full_archive_crown.py pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-wiki10-crown-root
+          path: root/
+          compression-level: 0
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-wiki10-crown-freeze
+          path: metrics/
+          retention-days: 90
+  play:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      # No checkout, original corpus, predecessor archive or external machinery.
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-wiki10-crown-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-wiki10-crown-freeze
+          path: expected
+      - name: Authenticate paid startup and reconstruct whole predecessor and all original Wiki10
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib,json,hashlib
+          p=pathlib.Path("root")
+          r=json.loads(pathlib.Path("expected/RESULT.json").read_text())
+          assert {x.name for x in p.iterdir()}=={"bootstrap.py","crown.codex"}
+          assert sum(x.stat().st_size for x in p.iterdir())==r["paid_startup_bytes"]
+          for n,k in (("bootstrap.py","bootstrap_sha256"),("crown.codex","codex_sha256")):
+              with (p/n).open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==r[k]
+          PY
+          cd root
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups env -i PATH=/usr/bin:/bin HOME="$PWD" /usr/bin/time -v -o ../play.time python3 -I -B bootstrap.py play crown.codex | tee ../play.log
+          cd ..
+          python3 - <<'PY'
+          import pathlib,json
+          P=pathlib.Path
+          r=json.loads(P("expected/RESULT.json").read_text())
+          v=json.loads(next(x for x in P("play.log").read_text().splitlines() if x.startswith("FULL_CROWN_PLAY|")).split("|",1)[1])
+          assert v["status"]=="PASS" and v["exact_predecessor"] and v["exact_parts"]==20
+          assert v["source_bytes"]==10000000000 and v["source_sha256"]=="b7419346497fd83c3eb6db5069b6c5f001fd28f6ff3791bbb08c29cd21c6a729"
+          assert v["paid_startup_bytes"]==r["paid_startup_bytes"] and v["selected"]==r["selected"]
+          v.update(archive_input_bytes=r["archive_input_bytes"],net_saved_bytes=r["net_saved_bytes"],accepted_stages=r["accepted_stages"],attempted_stages=r["attempted_stages"],source_reencoded_bytes=0,network_isolated=True,selected_archive_bytes=min(r["archive_input_bytes"],r["paid_startup_bytes"]),prior_baseline_includes_bootstrap=False)
+          P("verified").mkdir();(P("verified/RESULT.json")).write_text(json.dumps(v,sort_keys=True,indent=2)+"\n")
+          print("FULL_CROWN_ACCEPT|"+json.dumps(v,sort_keys=True),flush=True)
+          PY
+          mv play.time play.log verified/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-wiki10-crown-acceptance
+          path: verified/
+          retention-days: 90
