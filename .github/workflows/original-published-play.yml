@@ -1,0 +1,168 @@
+name: Original Asolaria published playback paths
+on:
+  push:
+    branches: [candidate/generative-freeze-play]
+    paths: ['.github/workflows/original-published-play.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  generated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch and authenticate the original seed, regeneration and Rime program
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://raw.githubusercontent.com/JesseBrown1980/Quant-anything-0-loss/main
+          mkdir -p startup receipts
+          cd startup
+          for p in programs/regenerate/divide_kimi_k3.py programs/kernel-pump/KIMI-K3-STAR.txt programs/kernel-pump/rime_unrime_three.py kernel-and-key/ASOLARIA-KERNEL-3174.bin kernel-and-key/ASOLARIA-CONSTELLATION-KEY-3174.bin; do
+            curl -fLsS --retry 3 "$base/$p" -o "${p##*/}"
+          done
+          printf '%s\n' '5229d06dd072db6efe20ba13c6d8ec573fefbfad2f6297f3954f30c9e8105d5e  divide_kimi_k3.py' 'b9a2b2b11cd54b2f61d1731d8420677738651571f050736da897353af2fb3ef8  KIMI-K3-STAR.txt' 'ca0d508a6de226df7bc3bfcf7d64ffa55c1586df5c09b8997177f6ff300652a6  rime_unrime_three.py' '202ff2f06af54788958a03f60245593f89a88b0a3a4fc76435ad8468f151dc98  ASOLARIA-KERNEL-3174.bin' 'cce4f1e8ae407f108b5c122e764f0b4c3882ce059cf900a0cc1b2a0e7588c1ea  ASOLARIA-CONSTELLATION-KEY-3174.bin' | sha256sum -c -
+          test "$(wc -c < KIMI-K3-STAR.txt)" = 3110
+          python3 -m venv "$RUNNER_TEMP/legacy"
+          "$RUNNER_TEMP/legacy/bin/pip" install numpy==1.26.4
+      - name: Original Rime and Unrime functions on the actual frozen keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd startup
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups "$RUNNER_TEMP/legacy/bin/python" - <<'PY' | tee ../receipts/RIME.hbp
+          import pathlib, hashlib, numpy as np
+          p=pathlib.Path('rime_unrime_three.py')
+          s=p.read_text().split('# round-trip proof on real bytes')[0]
+          ns={}
+          exec(compile(s,str(p),'exec'),ns)
+          for f in ['ASOLARIA-KERNEL-3174.bin','ASOLARIA-CONSTELLATION-KEY-3174.bin','KIMI-K3-STAR.txt']:
+              raw=pathlib.Path(f).read_bytes()
+              b=np.frombuffer(raw,dtype=np.uint8)
+              n=len(b)//27*27
+              blocks=b[:n].reshape(-1,27)
+              rimed=ns['rime'](blocks)
+              back=ns['unrime'](rimed)
+              assert np.array_equal(back,blocks)
+              out=back.astype(np.uint8).tobytes()+raw[n:]
+              assert out==raw
+              print(f'RIME_ACCEPT|file={f}|bytes={len(raw)}|sha256={hashlib.sha256(out).hexdigest()}|exact=1|scope=key_transform_not_body_expansion|json=0')
+          PY
+      - name: Rebuild the known Kimi star using its original program in an offline directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/star"
+          mkdir -p "$root/D:/asolaria-unpump-20261113/work-kimi" "$root/D:/asolaria-unpump-20261113/office"
+          cp startup/KIMI-K3-STAR.txt "$root/D:/asolaria-unpump-20261113/work-kimi/"
+          cp startup/divide_kimi_k3.py "$root/"
+          (
+            cd "$root"
+            sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups "$RUNNER_TEMP/legacy/bin/python" divide_kimi_k3.py
+          ) | tee receipts/KIMI.log
+          body="$root/D:/asolaria-unpump-20261113/repo-kimi/gguf/stars/KIMI-K3-STAR-256.gguf"
+          test "$(stat -c %s "$body")" = 202115456
+          printf '%s  %s\n' '56d08746a77efd9ea30345ada15bab3fc2c36e09647d1e77156a96b9a4b83a18' "$body" | sha256sum -c -
+          printf 'GENERATED_ACCEPT|seed_bytes=3110|program_bytes=%s|output_bytes=202115456|sha256=56d08746a77efd9ea30345ada15bab3fc2c36e09647d1e77156a96b9a4b83a18|original_body_absent=1|network_isolated=1|historical_hash_match=1|legacy_float=1|runtime_bytes=UNCOUNTED|json=0\n' "$(wc -c < startup/divide_kimi_k3.py)" | tee receipts/KIMI.hbp
+          rm "$body"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-generated-play-receipts
+          path: receipts/
+  freeze-wiki:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Acquire authentic enwik9 and original integer codex machinery
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://raw.githubusercontent.com/JesseBrown1980/Quant-Anything-0-loss-Clean/d58cb9e0fb0181b96c010a55aa4b60a441bacbf3
+          full=https://raw.githubusercontent.com/JesseBrown1980/Quant-anything-0-loss/main
+          mkdir -p work/native/src root receipts
+          curl -fLsS --retry 4 https://mattmahoney.net/dc/enwik9.zip -o work/enwik9.zip
+          unzip -p work/enwik9.zip enwik9 > work/enwik9
+          rm work/enwik9.zip
+          test "$(stat -c %s work/enwik9)" = 1000000000
+          printf '%s\n' '159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc  work/enwik9' | sha256sum -c -
+          curl -fLsS --retry 3 "$base/rust/src/main.rs" -o work/native/src/main.rs
+          curl -fLsS --retry 3 "$base/rust/Cargo.toml" -o work/native/Cargo.toml
+          curl -fLsS --retry 3 "$base/master-key/masterkey.xz" -o root/masterkey.xz
+          curl -fLsS --retry 3 "$full/codexes/enwik9.redrill.qr" -o root/enwik9.qr
+          for p in ASOLARIA-KERNEL-3174.bin ASOLARIA-CONSTELLATION-KEY-3174.bin; do
+            curl -fLsS --retry 3 "$base/kernel-and-key/$p" -o "root/$p"
+          done
+          (cd root && printf '%s\n' '567d937b8942aaaf5fc95a752ddf1ecc40a51031867834dfc4515467b7702f77  masterkey.xz' '90f404408a761542ed33369039a23d08915bf7e47d70ef8954e6d52c646f0f71  enwik9.qr' '202ff2f06af54788958a03f60245593f89a88b0a3a4fc76435ad8468f151dc98  ASOLARIA-KERNEL-3174.bin' 'cce4f1e8ae407f108b5c122e764f0b4c3882ce059cf900a0cc1b2a0e7588c1ea  ASOLARIA-CONSTELLATION-KEY-3174.bin' | sha256sum -c -)
+          rustup toolchain install 1.81.0 --profile minimal --component clippy
+          cargo +1.81.0 clippy --release --offline --manifest-path work/native/Cargo.toml -- -D warnings
+          cargo +1.81.0 build --release --offline --manifest-path work/native/Cargo.toml
+          cp work/native/target/release/asolaria_codex root/play
+          strip root/play
+          cp "$(command -v xz)" root/xz
+          lib=$(ldd root/xz | awk '/liblzma.so/{print $3;exit}')
+          test -n "$lib"
+          cp -L "$lib" root/liblzma.so.5
+      - name: Run original drill and room pack on full enwik9
+        shell: bash
+        run: |
+          set -euo pipefail
+          xz -dc root/masterkey.xz > work/key.raw
+          root/play drill work/enwik9 work/redrill.qr | tee receipts/DRILL.hbp
+          cmp work/redrill.qr root/enwik9.qr
+          root/play pack work/key.raw 2 work/enwik9 root/rooms.bin work/stubs.bin | tee receipts/PACK.hbp
+          # Stubs are verification artifacts, not required by the original unpack routine.
+          rooms=$(stat -c %s root/rooms.bin)
+          paid=$(find root -maxdepth 1 -type f -printf '%s\n' | awk '{s+=$1}END{printf "%.0f",s}')
+          printf 'PAID|source_bytes=1000000000|room_bytes=%s|paid_all_root_bytes=%s|bpc_num=%s|bpc_den=1000000000|stub_bytes_excluded_not_read=%s|json=0\n' "$rooms" "$paid" "$((8*paid))" "$(stat -c %s work/stubs.bin)" | tee receipts/SIZE.hbp
+          (cd root && sha256sum *) > receipts/SHA256SUMS
+          rm work/enwik9 work/key.raw
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-enwik9-play-root
+          path: root/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-enwik9-freeze-receipts
+          path: receipts/
+  play-wiki:
+    needs: freeze-wiki
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-enwik9-play-root
+          path: root
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-enwik9-freeze-receipts
+          path: receipts
+      - name: Original playback in fresh offline environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd root && sha256sum -c ../receipts/SHA256SUMS)
+          chmod 700 root/play root/xz
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups bash -euc '
+            export LD_LIBRARY_PATH="$PWD/root"
+            mkdir keys-only
+            cp root/play root/enwik9.qr root/masterkey.xz root/ASOLARIA-* keys-only/
+            (
+              cd keys-only
+              : > empty-store.hbp
+              ./play resolve enwik9.qr empty-store.hbp | tee resolve.hbp
+              grep -F "result=NOT_IN_STORE" resolve.hbp
+            )
+            echo "KEY_ONLY|status=HOLD|original_resolve=NOT_IN_STORE|standalone_inverse_not_present_in_original_cli|json=0"
+            root/xz -dc root/masterkey.xz > key.raw
+            root/play unpack key.raw 2 root/rooms.bin restored
+            test "$(stat -c %s restored)" = 1000000000
+            printf "%s  restored\n" 159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc | sha256sum -c -
+            echo "ORIGINAL_PLAY_ACCEPT|source_bytes=1000000000|sha256=159b85351e5f76e60cbe32e04c677847a9ecba3adc79addab6f4c6c7aa3744bc|network_isolated=1|no_source_store=1|room_payload_required=1|json=0"
+          ' | tee ACCEPT.hbp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-enwik9-play-acceptance
+          path: ACCEPT.hbp
